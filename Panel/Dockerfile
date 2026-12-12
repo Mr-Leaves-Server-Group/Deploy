@@ -1,7 +1,12 @@
 # ============================================================
-# 基于官方 pterodactylchina/panel:latest 的自定义镜像
+# 基于官方 pterodactylchina/panel:v1.15.3.0 的自定义镜像
 #
-# 思路：官方镜像已含编译好的 1.15.0 运行时（PHP8.3 / nginx / supervisord /
+# 【严禁改回 latest】上游在 2026-12-11 把 latest 指向了 2.0.0.0（Laravel 13 大版本，
+# 已移除 prologue/alerts）。1.15.x 的 config/app.php 仍要注册该 provider，
+# 混用会直接导致 ProviderRepository 报“Class not found → 全站 502”。
+# 升级时必须同时改这里和 workflow 里的源码分支，两边版本永远保持一致。
+#
+# 思路：官方镜像已含编译好的 1.15.3.0 运行时（PHP8.3 / nginx / supervisord /
 #       entrypoint / 已编译前端），我们只需叠加编译后的前端资源
 #       （模组包一键安装页 + 侧边栏改版）。
 #   好处：不用每次重跑 composer / 装 PHP 扩展 / apk add，构建快、运行时与官方一致。
@@ -19,7 +24,7 @@ RUN yarn install --frozen-lockfile \
     && yarn run build:production
 
 # ---- 阶段 1：以官方镜像为底座，只叠加前端资源 ----
-FROM pterodactylchina/panel:latest
+FROM pterodactylchina/panel:v1.15.3.0
 
 # 修复 session.upload_progress 漏洞
 COPY .github/docker/www.conf /usr/local/etc/php-fpm.d/www.conf
@@ -34,7 +39,7 @@ COPY --from=frontend /app/public ./public
 # 否则运行时路由 /api/client/modpacks 会报 "route could not be found"。
 # 目录级覆盖：Docker COPY 目录是"合并覆盖同名文件"——Eggs/Panel 新增的后端文件
 # （新控制器/服务/路由）自动被 include，无需每次逐文件加 COPY 行。
-# 基座锁定 v1.15.0.0（workflow clone 的分支），目录覆盖后与官方源码保持一致。
+# 基座锁定 v1.15.3.0（workflow clone 的分支），目录覆盖后与官方源码保持一致。
 COPY app/ ./app/
 COPY routes/ ./routes/
 COPY config/ ./config/
@@ -53,5 +58,8 @@ RUN apk del certbot certbot-nginx \
     && sed -i '/certbot/d' /var/spool/cron/crontabs/root \
     && mkdir -p /root && printf '[client]\nssl-verify-server-cert=0\n' > /root/.my.cnf \
     && mkdir -p /app/storage/modpacks/logos \
-    # 清掉可能存在的路由/配置缓存，确保新路由与 config 改动生效
-    && (php artisan optimize:clear 2>/dev/null || true)
+    # 清掉可能存在的路由/配置缓存，确保新路由与 config 改动生效（尽力而为）
+    && (php artisan optimize:clear || true) \
+    # 硬校验：底座 vendor 必须完整、provider 必须能注册。
+    # 任何底座缺包/版本错配都会让构建直接失败，避免推出“能启动但全站 502”的镜像。
+    && php artisan --version
