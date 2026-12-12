@@ -57,9 +57,12 @@ COPY .github/docker/ ./.github/docker/
 RUN apk del certbot certbot-nginx \
     && sed -i '/certbot/d' /var/spool/cron/crontabs/root \
     && mkdir -p /root && printf '[client]\nssl-verify-server-cert=0\n' > /root/.my.cnf \
-    && mkdir -p /app/storage/modpacks/logos \
-    # 清掉可能存在的路由/配置缓存，确保新路由与 config 改动生效（尽力而为）
-    && (php artisan optimize:clear || true) \
-    # 硬校验：底座 vendor 必须完整、provider 必须能注册。
-    # 任何底座缺包/版本错配都会让构建直接失败，避免推出“能启动但全站 502”的镜像。
-    && php artisan --version
+    && mkdir -p /app/storage/modpacks/logos
+
+# 清掉可能存在的路由/配置缓存，确保新路由与 config 改动生效（尽力而为，不阻断构建）
+RUN php artisan optimize:clear || true
+
+# 硬校验：底座 vendor 必须与 1.15.x 源码匹配。
+# 只检查 autoload 能否解析 provider，不启动 Laravel（启动会连数据库，构建期无 DB 会失败）。
+# 上游把 latest 指向 2.0.0.0 后会缺这个包，导致运行时 ProviderRepository Class not found / 全站 502。
+RUN php -r "require '/app/vendor/autoload.php'; if (!class_exists('Prologue\\Alerts\\AlertsServiceProvider')) { fwrite(STDERR, 'FATAL: 底座缺少 prologue/alerts，底座版本与源码不匹配'.PHP_EOL); exit(1); } echo 'vendor check OK'.PHP_EOL;"
